@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>랜덤 뮤직 파티</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;color:#202124;background:#f6f7fb}
+*{box-sizing:border-box}body{margin:0;padding:24px 14px}.wrap{max-width:720px;margin:auto}
+h1{font-size:27px;margin:8px 0}.sub{color:#667085;margin:0 0 22px}
+.card{background:white;border:1px solid #e5e7eb;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 3px 14px #1018280a}
+label{display:block;font-size:14px;font-weight:650;margin:12px 0 6px}
+input{width:100%;padding:13px;border:1px solid #d0d5dd;border-radius:10px;font-size:16px}
+button{border:0;border-radius:11px;padding:13px 16px;font-size:15px;font-weight:700;background:#252a34;color:white;margin-top:14px;cursor:pointer}
+button.secondary{background:#e9edf5;color:#202124}button:disabled{opacity:.45}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
+.hidden{display:none!important}.muted{color:#667085;font-size:13px}.status{padding:10px 12px;border-radius:10px;background:#f0f4ff;color:#344a78;font-size:14px;overflow-wrap:anywhere}
+#player{width:100%;aspect-ratio:16/9;background:#111;border-radius:12px;overflow:hidden}#player iframe{width:100%;height:100%;border:0}
+.big{font-size:20px;font-weight:750;margin:8px 0}.result{background:#f8f5ff;border-radius:12px;padding:14px;margin-top:12px}
+a{color:#315bd6;overflow-wrap:anywhere}
+</style>
+</head>
+<body><main class="wrap">
+<h1>🎵 랜덤 뮤직 파티</h1><p class="sub">각자 노래를 추천하고, 진행자가 랜덤으로 재생하는 공간</p>
+<div id="loading" class="status">연결 중...</div>
+<section id="home" class="card hidden">
+<h2>파티 만들기</h2><p class="muted">진행자 한 명이 방을 만들고 재생을 관리해요.</p>
+<button id="createRoom">새 플레이리스트 만들기</button>
+</section>
+<section id="participant" class="card hidden">
+<h2>노래 추천하기</h2>
+<div id="roomInfo" class="status"></div>
+<label for="person">내 이름</label><input id="person" maxlength="40" placeholder="이름 또는 별명">
+<label for="title">노래 제목</label><input id="title" maxlength="120" placeholder="가수 - 노래 제목">
+<label for="url">유튜브 URL</label><input id="url" placeholder="https://www.youtube.com/watch?v=...">
+<button id="submitSong">노래 제출하기</button><p id="submitStatus" class="muted"></p>
+</section>
+<section id="host" class="card hidden">
+<h2>🎧 진행자 화면</h2>
+<div class="status">참가자 링크: <a id="shareLink" href="#"></a><br><button id="copyLink" class="secondary">참가자 링크 복사</button></div>
+<div id="player" style="margin-top:14px"></div>
+<div class="row"><button id="start">랜덤 재생 시작</button><button id="next" class="secondary">다음 곡</button></div>
+<div id="lastSong" class="result hidden"></div>
+<p id="queueInfo" class="muted">제출된 곡을 기다리는 중...</p>
+</section>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, addDoc, doc, setDoc, getDoc, onSnapshot, query, where, serverTimestamp, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAy9HH0Y99Z2HuP5WBvcZwlen2v81EeLmo",
+  authDomain: "random-music-party.firebaseapp.com",
+  projectId: "random-music-party",
+  storageBucket: "random-music-party.firebasestorage.app",
+  messagingSenderId: "1095468495507",
+  appId: "1:1095468495507:web:93ba5654420eed383e1366"
+};
+const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app);
+const $=id=>document.getElementById(id);
+let uid=null, roomCode=null, isHost=false, songs=[], order=[], index=-1, stopSongs=null;
+function show(id){$(id).classList.remove("hidden")}
+function hide(id){$(id).classList.add("hidden")}
+function code(){return Math.random().toString(36).slice(2,8).toUpperCase()}
+function videoId(raw){
+ try{const u=new URL(raw);if(u.hostname.includes("youtu.be"))return u.pathname.slice(1);
+ if(u.hostname.includes("youtube.com"))return u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
+ }catch(e){} return null;
+}
+function player(id){$("player").innerHTML=id?`<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`:""}
+function shuffled(a){const x=[...a];for(let i=x.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[x[i],x[j]]=[x[j],x[i]]}return x}
+function shareUrl(){const u=new URL(location.href);u.search="";u.searchParams.set("room",roomCode);return u.toString()}
+async function init(){
+ await signInAnonymously(auth); uid=auth.currentUser.uid;
+ const p=new URLSearchParams(location.search);roomCode=p.get("room");isHost=p.get("host")==="1";
+ hide("loading");
+ if(!roomCode){show("home");return}
+ const roomRef=doc(db,"rooms",roomCode), snap=await getDoc(roomRef);
+ if(!snap.exists()){ $("loading").textContent="존재하지 않는 파티입니다. 진행자에게 링크를 다시 받아주세요.";show("loading");return}
+ if(isHost && snap.data().owner!==uid){$("loading").textContent="이 기기는 방을 만든 진행자 기기가 아닙니다. 방을 만든 기기에서 진행자 링크를 열어주세요.";show("loading");return}
+ if(isHost){
+  show("host");const link=shareUrl();$("shareLink").href=link;$("shareLink").textContent=link;
+  stopSongs=onSnapshot(query(collection(db,"songs"),where("room","==",roomCode)),s=>{songs=s.docs.map(d=>({id:d.id,...d.data()}));$("queueInfo").textContent=`대기/전체 제출곡 ${songs.length}곡`;});
+ }else{show("participant");$("roomInfo").textContent=`파티 코드: ${roomCode}`;}
+}
+$("createRoom").onclick=async()=>{
+ try{const c=code();await setDoc(doc(db,"rooms",c),{owner:uid,createdAt:serverTimestamp(),currentSong:null});
+ const u=new URL(location.href);u.searchParams.set("room",c);u.searchParams.set("host","1");location.href=u.toString();
+ }catch(e){alert("방 생성 실패: "+e.message)}
+};
+$("submitSong").onclick=async()=>{
+ const person=$("person").value.trim(),title=$("title").value.trim(),url=$("url").value.trim(),video=videoId(url);
+ if(!person||!title||!url){$("submitStatus").textContent="이름, 노래 제목, 유튜브 URL을 모두 입력해 주세요.";return}
+ if(!video){$("submitStatus").textContent="유효한 유튜브 영상 URL을 입력해 주세요.";return}
+ $("submitSong").disabled=true;
+ try{await addDoc(collection(db,"songs"),{room:roomCode,person,title,url,video,uid,createdAt:serverTimestamp()});$("submitStatus").textContent="제출 완료! 다른 노래도 추천하려면 입력란을 비워주세요."; $("title").value="";$("url").value="";}
+ catch(e){$("submitStatus").textContent="제출 실패: "+e.message}
+ finally{$("submitSong").disabled=false}
+};
+$("copyLink").onclick=async()=>{try{await navigator.clipboard.writeText(shareUrl());$("copyLink").textContent="복사 완료"}catch(e){prompt("링크를 복사해 주세요",shareUrl())}};
+$("start").onclick=()=>{if(!songs.length){alert("아직 제출된 곡이 없어.");return}order=shuffled(songs);index=0;playCurrent()};
+$("next").onclick=()=>{if(index<0){alert("먼저 랜덤 재생을 시작해 주세요.");return}
+ const prev=order[index];$("lastSong").innerHTML=`<strong>방금 재생한 곡</strong><div class="big">${escapeHtml(prev.title)}</div>추천자: ${escapeHtml(prev.person)}`;show("lastSong");
+ index++;if(index>=order.length){player(null);$("queueInfo").textContent="모든 곡을 재생했어요. 새로 제출된 곡이 있으면 다시 시작해 주세요.";index=-1;order=[];return}playCurrent()};
+function playCurrent(){const s=order[index];player(s.video);$("queueInfo").textContent=`랜덤 재생 중 · ${index+1} / ${order.length}`;hide("lastSong")}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+init().catch(e=>{$("loading").textContent="초기화 오류: "+e.message;show("loading")});
+</script></body></html>
