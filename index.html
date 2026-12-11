@@ -37,7 +37,18 @@ form button{width:100%}
 .hidden{display:none!important}.muted{color:#7a6a58;font-size:13px}
 .status{padding:11px 13px;border-radius:12px;background:#eef6ef;color:#1b4d34;font-size:14px;overflow-wrap:anywhere;border:1px solid #cfe3d4}
 #loading{background:#fffaf0}
-#player{width:100%;aspect-ratio:16/9;background:#111;border-radius:14px;overflow:hidden;border:3px solid var(--gold)}#player iframe{width:100%;height:100%;border:0}
+#playerBox{position:relative;width:100%;aspect-ratio:16/9;background:#111;border-radius:14px;overflow:hidden;border:3px solid var(--gold)}
+#playerBox iframe,#ytFrame{position:absolute;inset:0;width:100%;height:100%;border:0}
+#cover{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;text-align:center;color:#fff8e7;background:radial-gradient(circle at 50% 30%,#1f5844,#0c2a1f)}
+#playerBox.show-video #cover{display:none}
+.eq{display:flex;gap:6px;align-items:flex-end;height:46px}
+.eq i{width:9px;height:12px;border-radius:3px;background:var(--gold)}
+.eq i:nth-child(2){background:#ff6b6b}.eq i:nth-child(4){background:#6fe08f}
+.eq.on i{animation:eq .8s ease-in-out infinite alternate}
+.eq.on i:nth-child(2){animation-delay:-.2s}.eq.on i:nth-child(3){animation-delay:-.5s}.eq.on i:nth-child(4){animation-delay:-.35s}.eq.on i:nth-child(5){animation-delay:-.65s}
+@keyframes eq{to{height:46px}}
+.coverTitle{font-family:"Jua",-apple-system,sans-serif;font-size:26px}
+.coverStatus{font-size:14px;color:#f6e2b3;max-width:320px}
 .result{background:#fff3d6;border:2px dashed var(--gold);border-radius:16px;padding:16px;margin-top:14px;text-align:center}
 .result strong{color:#8a5a00;font-size:14px}
 .big{font-family:"Jua",-apple-system,sans-serif;font-size:24px;margin:8px 0;color:var(--ink)}
@@ -95,8 +106,10 @@ a{color:#1d5fbf;overflow-wrap:anywhere}
 <h2>🎧 진행자 화면</h2>
 <div class="status">방 코드: <span id="hostCode" class="code"></span><br>다른 기기에서는 첫 화면의 ‘진행자 재입장’에 방 코드와 진행자 비밀번호를 입력하세요.</div>
 <div class="status" style="margin-top:10px">참가자 링크: <a id="shareLink" href="#"></a><br><button id="copyLink" class="secondary">참가자 링크 복사</button></div>
-<div id="player" style="margin-top:14px"></div>
+<div id="playerBox" style="margin-top:14px"><div id="ytFrame"></div>
+<div id="cover"><div id="eq" class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="coverTitle">무슨 노래일까요?</div><div id="coverStatus" class="coverStatus">‘랜덤 재생 시작’을 눌러 주세요</div></div></div>
 <div class="row"><button id="start">랜덤 재생 시작</button><button id="next" class="secondary">다음 곡</button></div>
+<div class="row"><button id="playPause" class="secondary">▶ 재생</button><button id="toggleVideo" class="secondary">👀 영상 보기</button></div>
 <div id="lastSong" class="result hidden"></div>
 <p id="queueInfo" class="muted">제출된 곡을 기다리는 중...</p>
 <button id="logout" class="secondary">진행자 로그아웃</button>
@@ -159,7 +172,44 @@ function videoId(raw){
  if(u.hostname.includes("youtube.com"))return u.searchParams.get("v")||u.pathname.split("/").filter(Boolean).pop();
  }catch(e){} return null;
 }
-function player(id){$("player").innerHTML=id?`<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`:""}
+// 유튜브 플레이어: 영상은 가림막 아래에서 재생되고 소리만 들림
+let yt=null, ytOk=false, pendingId=null, ytLoad=null, isPlaying=false;
+function loadYT(){
+ if(ytLoad)return ytLoad;
+ ytLoad=new Promise((res,rej)=>{
+  if(window.YT&&window.YT.Player){res();return}
+  window.onYouTubeIframeAPIReady=()=>res();
+  const sc=document.createElement("script");sc.src="https://www.youtube.com/iframe_api";
+  sc.onerror=()=>{ytLoad=null;rej(new Error("유튜브 플레이어를 불러오지 못했어요. 네트워크를 확인해 주세요."))};
+  document.head.appendChild(sc);
+ });
+ return ytLoad;
+}
+function setStatus(t,on){msg("coverStatus",t);isPlaying=!!on;$("eq").classList.toggle("on",isPlaying);$("playPause").textContent=isPlaying?"⏸ 일시정지":"▶ 재생"}
+function coverVideo(){$("playerBox").classList.remove("show-video");$("toggleVideo").textContent="👀 영상 보기"}
+async function play(id){
+ setStatus("불러오는 중...",false);
+ try{await loadYT()}catch(e){setStatus(e.message,false);return}
+ if(yt){if(ytOk)yt.loadVideoById(id);else pendingId=id;return}
+ yt=new YT.Player("ytFrame",{host:"https://www.youtube-nocookie.com",videoId:id,
+  playerVars:{autoplay:1,rel:0,playsinline:1},
+  events:{
+   onReady:e=>{ytOk=true;if(pendingId){e.target.loadVideoById(pendingId);pendingId=null}else e.target.playVideo()},
+   onStateChange:onYTState,onError:onYTError}});
+}
+function onYTState(e){
+ const S=YT.PlayerState;
+ if(e.data===S.PLAYING)setStatus("재생 중 🎶",true);
+ else if(e.data===S.PAUSED)setStatus("일시정지됨",false);
+ else if(e.data===S.BUFFERING)setStatus("불러오는 중...",isPlaying);
+ else if(e.data===S.ENDED)setStatus("곡이 끝났어요. ‘다음 곡’을 눌러 정답을 공개하세요.",false);
+ else setStatus("‘▶ 재생’ 버튼을 눌러 주세요",false);
+}
+function onYTError(e){
+ const blocked=e.data===101||e.data===150;
+ setStatus(blocked?"이 영상은 퍼가기가 막혀 있어 재생할 수 없어요. ‘다음 곡’을 눌러 주세요.":"이 영상을 재생할 수 없어요. ‘다음 곡’을 눌러 주세요.",false);
+}
+function stopPlayer(){if(yt&&ytOk)yt.stopVideo();coverVideo();setStatus("모든 곡을 재생했어요 🎄",false)}
 function shuffled(a){const x=[...a];for(let i=x.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[x[i],x[j]]=[x[j],x[i]]}return x}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
@@ -247,12 +297,15 @@ $("submitSong").onclick=async()=>{
  finally{$("submitSong").disabled=false}
 };
 
+$("playPause").onclick=()=>{if(!yt||!ytOk){alert("먼저 랜덤 재생을 시작해 주세요.");return}
+ if(yt.getPlayerState()===YT.PlayerState.PLAYING)yt.pauseVideo();else yt.playVideo()};
+$("toggleVideo").onclick=()=>{const on=$("playerBox").classList.toggle("show-video");$("toggleVideo").textContent=on?"🙈 영상 가리기":"👀 영상 보기"};
 $("copyLink").onclick=async()=>{try{await navigator.clipboard.writeText(shareUrl());$("copyLink").textContent="복사 완료"}catch(e){prompt("링크를 복사해 주세요",shareUrl())}};
 $("start").onclick=()=>{if(!songs.length){alert("아직 제출된 곡이 없어요.");return}order=shuffled(songs);index=0;hide("lastSong");playCurrent()};
 $("next").onclick=()=>{if(index<0){alert("먼저 랜덤 재생을 시작해 주세요.");return}
  const prev=order[index];$("lastSong").innerHTML=`<strong>🎁 방금 재생한 곡</strong><div class="big">${escapeHtml(prev.title)}</div><span class="from">${escapeHtml(prev.person)} 보냄</span>`;show("lastSong");
- index++;if(index>=order.length){player(null);msg("queueInfo","모든 곡을 재생했어요. 새로 제출된 곡이 있으면 다시 시작해 주세요.");index=-1;order=[];return}playCurrent()};
-function playCurrent(){const s=order[index];player(s.video);msg("queueInfo",`랜덤 재생 중 · ${index+1} / ${order.length}`)}
+ index++;if(index>=order.length){stopPlayer();msg("queueInfo","모든 곡을 재생했어요. 새로 제출된 곡이 있으면 다시 시작해 주세요.");index=-1;order=[];return}playCurrent()};
+function playCurrent(){const s=order[index];coverVideo();play(s.video);msg("queueInfo",`랜덤 재생 중 · ${index+1} / ${order.length}`)}
 
 init().catch(e=>fail("초기화 오류: "+errText(e)));
 </script></body></html>
