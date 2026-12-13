@@ -54,6 +54,11 @@ form button{width:100%}
 .big{font-family:"Jua",-apple-system,sans-serif;font-size:24px;margin:8px 0;color:var(--ink)}
 .from{display:inline-block;margin-top:4px;padding:6px 14px;border-radius:999px;background:var(--red);color:#fff;font-weight:800;font-size:16px}
 .code{font-family:"Jua",-apple-system,sans-serif;font-size:26px;letter-spacing:3px;color:var(--red2)}
+.people{margin-top:14px;padding:13px;border-radius:14px;background:#fff;border:1.5px solid #e2d3b0}
+.people strong{color:var(--red2);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{background:#fff8e7;border:1.5px solid var(--gold);border-radius:999px;padding:5px 11px;font-size:14px;font-weight:700;color:#3d3128}
+.chip span{color:var(--red);font-size:12px;margin-left:4px}
 a{color:#1d5fbf;overflow-wrap:anywhere}
 .snow{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 .snow i{position:absolute;top:-20px;color:#fff;font-style:normal;opacity:.8;animation:fall linear infinite}
@@ -112,6 +117,7 @@ a{color:#1d5fbf;overflow-wrap:anywhere}
 <div class="row"><button id="playPause" class="secondary">▶ 재생</button><button id="toggleVideo" class="secondary">👀 영상 보기</button></div>
 <div id="lastSong" class="result hidden"></div>
 <p id="queueInfo" class="muted">제출된 곡을 기다리는 중...</p>
+<div class="people"><strong>🎁 곡을 제출한 사람</strong><div id="people" class="chips"><span class="muted">아직 없어요</span></div></div>
 <button id="logout" class="secondary">진행자 로그아웃</button>
 </section>
 </main>
@@ -234,6 +240,17 @@ async function enterParticipant(){
  show("participant");msg("roomInfo",`파티 코드: ${roomCode}`);
 }
 
+// 진행자 화면에는 제출자 이름과 곡 수만 표시 (곡 제목은 정답 공개 전까지 숨김)
+function renderPeople(){
+ const t=x=>(x.createdAt&&x.createdAt.toMillis)?x.createdAt.toMillis():Date.now();
+ const counts=new Map();
+ [...songs].sort((a,b)=>t(a)-t(b)).forEach(x=>{const n=String(x.person||"").trim()||"(이름 없음)";counts.set(n,(counts.get(n)||0)+1)});
+ const box=$("people");box.textContent="";
+ if(!counts.size){const e=document.createElement("span");e.className="muted";e.textContent="아직 없어요";box.appendChild(e);return}
+ counts.forEach((c,n)=>{const chip=document.createElement("span");chip.className="chip";chip.textContent=n;
+  const k=document.createElement("span");k.textContent=`${c}곡`;chip.appendChild(k);box.appendChild(chip)});
+}
+
 async function enterHost(){
  const u=auth.currentUser, ref=doc(db,"rooms",roomCode);
  let snap=await getDoc(ref);
@@ -245,7 +262,7 @@ async function enterHost(){
  show("host");$("hostCode").textContent=roomCode;
  const link=shareUrl();$("shareLink").href=link;$("shareLink").textContent=link;
  stopSongs=onSnapshot(query(collection(db,"songs"),where("room","==",roomCode)),
-  s=>{songs=s.docs.map(d=>({id:d.id,...d.data()}));if(index<0)msg("queueInfo",`대기/전체 제출곡 ${songs.length}곡`);},
+  s=>{songs=s.docs.map(d=>({id:d.id,...d.data()}));if(index<0)msg("queueInfo",`대기/전체 제출곡 ${songs.length}곡`);renderPeople();},
   e=>msg("queueInfo","제출곡을 불러오지 못했어요. "+errText(e)));
 }
 
