@@ -54,6 +54,16 @@ form button{width:100%}
 .big{font-family:"Jua",-apple-system,sans-serif;font-size:24px;margin:8px 0;color:var(--ink)}
 .from{display:inline-block;margin-top:4px;padding:6px 14px;border-radius:999px;background:var(--red);color:#fff;font-weight:800;font-size:16px}
 .code{font-family:"Jua",-apple-system,sans-serif;font-size:26px;letter-spacing:3px;color:var(--red2)}
+.guess{margin-top:14px;padding:14px;border-radius:14px;background:#fff3d6;border:2px solid var(--gold)}
+.guess label{margin-top:0;color:#8a5a00}
+.guessRow{display:flex;gap:8px}.guessRow input{flex:1;min-width:0}
+form .guessRow button{width:auto;margin-top:0;white-space:nowrap}
+.guessMsg{margin:8px 0 0;font-weight:800;min-height:1.2em;color:#9f1d1d}
+.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+.result.win{background:#e9f7ee;border-color:#2e8b57}
+.result.win strong{color:#1d6b45;font-size:18px}
+.chip{cursor:pointer}
 .people{margin-top:14px;padding:13px;border-radius:14px;background:#fff;border:1.5px solid #e2d3b0}
 .people strong{color:var(--red2);font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
@@ -115,6 +125,11 @@ a{color:#1d5fbf;overflow-wrap:anywhere}
 <div id="cover"><div id="eq" class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="coverTitle">무슨 노래일까요?</div><div id="coverStatus" class="coverStatus">‘랜덤 재생 시작’을 눌러 주세요</div></div></div>
 <div class="row"><button id="start">랜덤 재생 시작</button><button id="next" class="secondary">다음 곡</button></div>
 <div class="row"><button id="playPause" class="secondary">▶ 재생</button><button id="toggleVideo" class="secondary">👀 영상 보기</button></div>
+<form id="guessForm" class="guess hidden" novalidate>
+<label for="guessName">🎤 누가 보낸 노래일까요?</label>
+<div class="guessRow"><input id="guessName" placeholder="이름 입력" autocomplete="off" autocorrect="off" maxlength="40"><button type="submit">정답 확인</button></div>
+<p id="guessMsg" class="guessMsg"></p>
+</form>
 <div id="lastSong" class="result hidden"></div>
 <p id="queueInfo" class="muted">제출된 곡을 기다리는 중...</p>
 <div class="people"><strong>🎁 곡을 제출한 사람</strong><div id="people" class="chips"><span class="muted">아직 없어요</span></div></div>
@@ -247,7 +262,8 @@ function renderPeople(){
  [...songs].sort((a,b)=>t(a)-t(b)).forEach(x=>{const n=String(x.person||"").trim()||"(이름 없음)";counts.set(n,(counts.get(n)||0)+1)});
  const box=$("people");box.textContent="";
  if(!counts.size){const e=document.createElement("span");e.className="muted";e.textContent="아직 없어요";box.appendChild(e);return}
- counts.forEach((c,n)=>{const chip=document.createElement("span");chip.className="chip";chip.textContent=n;
+ counts.forEach((c,n)=>{const chip=document.createElement("span");chip.className="chip";chip.textContent=n;chip.setAttribute("role","button");
+  chip.onclick=()=>{if($("guessForm").classList.contains("hidden"))return;$("guessName").value=n;$("guessName").focus()};
   const k=document.createElement("span");k.textContent=`${c}곡`;chip.appendChild(k);box.appendChild(chip)});
 }
 
@@ -318,11 +334,33 @@ $("playPause").onclick=()=>{if(!yt||!ytOk){alert("먼저 랜덤 재생을 시작
  if(yt.getPlayerState()===YT.PlayerState.PLAYING)yt.pauseVideo();else yt.playVideo()};
 $("toggleVideo").onclick=()=>{const on=$("playerBox").classList.toggle("show-video");$("toggleVideo").textContent=on?"🙈 영상 가리기":"👀 영상 보기"};
 $("copyLink").onclick=async()=>{try{await navigator.clipboard.writeText(shareUrl());$("copyLink").textContent="복사 완료"}catch(e){prompt("링크를 복사해 주세요",shareUrl())}};
+// 정답 맞히기: 이름을 입력해 맞으면 정답 공개, 틀리면 노래는 계속 재생
+let revealed=false;
+function normName(x){return String(x||"").normalize("NFC").replace(/\s+/g,"").toLowerCase()}
+function reveal(song,win){
+ const box=$("lastSong");box.classList.toggle("win",!!win);
+ box.innerHTML=`<strong>${win?"🎉 정답! 이 노래는":"🎁 방금 재생한 곡"}</strong><div class="big">${escapeHtml(song.title)}</div><span class="from">${escapeHtml(song.person)} 보냄</span>`;
+ show("lastSong");
+}
+$("guessForm").onsubmit=ev=>{
+ ev.preventDefault();
+ if(index<0||revealed)return;
+ const g=$("guessName").value.trim();
+ if(!g){msg("guessMsg","이름을 입력해 주세요.");return}
+ const cur=order[index];
+ if(normName(g)===normName(cur.person)){
+  revealed=true;hide("guessForm");reveal(cur,true);
+ }else{
+  msg("guessMsg",`❌ 땡! ‘${g}’ 아니에요. 계속 들어 보세요.`);
+  const f=$("guessForm");f.classList.remove("shake");void f.offsetWidth;f.classList.add("shake");
+  $("guessName").value="";
+ }
+};
 $("start").onclick=()=>{if(!songs.length){alert("아직 제출된 곡이 없어요.");return}order=shuffled(songs);index=0;hide("lastSong");playCurrent()};
 $("next").onclick=()=>{if(index<0){alert("먼저 랜덤 재생을 시작해 주세요.");return}
- const prev=order[index];$("lastSong").innerHTML=`<strong>🎁 방금 재생한 곡</strong><div class="big">${escapeHtml(prev.title)}</div><span class="from">${escapeHtml(prev.person)} 보냄</span>`;show("lastSong");
- index++;if(index>=order.length){stopPlayer();msg("queueInfo","모든 곡을 재생했어요. 새로 제출된 곡이 있으면 다시 시작해 주세요.");index=-1;order=[];return}playCurrent()};
-function playCurrent(){const s=order[index];coverVideo();play(s.video);msg("queueInfo",`랜덤 재생 중 · ${index+1} / ${order.length}`)}
+ reveal(order[index],false);
+ index++;if(index>=order.length){stopPlayer();hide("guessForm");msg("queueInfo","모든 곡을 재생했어요. 새로 제출된 곡이 있으면 다시 시작해 주세요.");index=-1;order=[];return}playCurrent()};
+function playCurrent(){const s=order[index];revealed=false;msg("guessMsg","");$("guessName").value="";show("guessForm");coverVideo();play(s.video);msg("queueInfo",`랜덤 재생 중 · ${index+1} / ${order.length}`)}
 
 init().catch(e=>fail("초기화 오류: "+errText(e)));
 </script></body></html>
